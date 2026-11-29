@@ -17,6 +17,8 @@ class DiskWipe:
   config=self.app.config.get('storage',{});reserved=list(config.get('disks',[]))
   for group in config.get('hybrid',{}).get('groups',[]):reserved.extend(group.get('disks',[]));reserved.extend(a['path'] for a in group.get('arrays',[]))
   protected={str(Path(p).resolve()) for p in reserved}
+  zfs=getattr(self.app,'zfs_pools',None)
+  if zfs:protected.update(zfs.protected_devices())
   if identifier in reserved or str(Path(disk['path']).resolve()) in protected:raise self.error('Current pool members cannot be wiped. Use Replace drive first.',409)
   fields='PATH,TYPE,SIZE,SERIAL,WWN,RO,FSTYPE,UUID,PARTUUID,MOUNTPOINTS'
   tree=json.loads(self.run('lsblk','-J','-b','--tree','-p','-o',fields,identifier).stdout)['blockdevices'];items=list(nodes(tree))

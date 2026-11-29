@@ -28,7 +28,7 @@ import time
 import zipfile
 from urllib.parse import parse_qs, unquote, urlsplit
 
-VERSION = '0.17.0'
+VERSION = '0.18.0'
 WEB = Path(__file__).parent / 'web'
 sys.path.insert(0, str(Path(__file__).parent))
 from appstore import CATALOG_INFO, OFFICIAL, prepare as prepare_app, public_item, project_name, compose_app_state, provision_app_mounts
@@ -159,6 +159,8 @@ class Harbor:
         from externaldrives import ExternalDrives
         self.app_settings=AppSettings(self,run,APIError,atomic_json)
         self.external_drives=ExternalDrives(self,run,APIError)
+        from zfspools import ZfsPools
+        self.zfs_pools=ZfsPools(self,run,APIError,atomic_json)
         self.archive_slots=threading.BoundedSemaphore(2)
         if self.demo:
             (self.storage / 'shares').mkdir(exist_ok=True)
@@ -823,6 +825,16 @@ class Handler(BaseHTTPRequestHandler):
             if route == '/api/app-settings':return self.reply(self.app.app_settings.info(query.get('id',[''])[0],query.get('path',[None])[0]))
             if route == '/api/app-location':return self.reply(self.app.app_settings.system_location())
             if route == '/api/external-drives':return self.reply(dict(disks=self.app.external_drives.inventory(),support=self.app.external_drives.support()))
+            if route == '/api/zfs-pools':return self.reply(self.app.zfs_pools.discover())
+            if route == '/api/zfs-files':return self.reply(self.app.zfs_pools.files(query.get('id',[''])[0],query.get('dataset',[''])[0],query.get('path',[''])[0]))
+            if route == '/api/zfs-download':
+                relative=query.get('path',[''])[0]
+                from urllib.parse import quote
+                with self.app.zfs_pools.open_checked(query.get('id',[''])[0],query.get('dataset',[''])[0],relative) as fd, os.fdopen(os.dup(fd),'rb') as stream:
+                    self.send_response(200);self.headers_common();self.send_header('Content-Type','application/octet-stream')
+                    self.send_header('Content-Disposition',"attachment; filename*=UTF-8''"+quote(Path(relative).name));self.send_header('Content-Length',str(os.fstat(fd).st_size));self.end_headers()
+                    shutil.copyfileobj(stream,self.wfile,256*1024)
+                return
             if route == '/api/external-files':return self.reply(self.app.external_drives.files(query.get('id',[''])[0],query.get('path',[''])[0]))
             if route == '/api/external-download':
                 path=self.app.external_drives.path(query.get('id',[''])[0],query.get('path',[''])[0])
@@ -940,6 +952,7 @@ class Handler(BaseHTTPRequestHandler):
         static = {'/': 'index.html', '/app.js': 'app.js', '/onboarding.js':'onboarding.js','/desktop.js':'desktop.js','/desktop.css':'desktop.css','/features.js':'features.js', '/style.css': 'style.css', '/favicon.svg': 'favicon.svg'}
         static['/transfers.js']='transfers.js'
         static['/drives.js']='drives.js'
+        static['/zfs.js']='zfs.js'
         static['/clarity.css']='clarity.css'
         static['/recovery.js']='recovery.js'
         static.update({'/process.js':'process.js','/widgets.js':'widgets.js','/refinements.css':'refinements.css'})
@@ -1009,6 +1022,13 @@ class Handler(BaseHTTPRequestHandler):
         if session['role']!='owner' and route not in ('/api/logout','/api/upload','/api/folders','/api/file-action','/api/trash-restore'):
             raise APIError('This feature is available to the server owner.',403)
         self.file_volume(route,query,session)
+        if route=='/api/zfs-upload':
+            if self.headers.get('Transfer-Encoding') or self.headers.get_content_type()!='application/octet-stream':raise APIError('Send a binary upload.')
+            try:length=int(self.headers.get('Content-Length','-1'))
+            except ValueError:raise APIError('Invalid upload size.')
+            pool=query.get('id',[''])[0];dataset=query.get('dataset',[''])[0]
+            self.app.zfs_pools.mount_dataset(pool,dataset)
+            return self.reply(self.app.zfs_pools.upload(dataset,query.get('path',[''])[0],query.get('name',[''])[0],self.rfile,length),201)
         if route=='/api/vm-iso':
             name=query.get('name',[''])[0]
             if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,150}\.iso',name):raise APIError('Choose an ISO with a simple filename.')
@@ -1123,6 +1143,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(self.app.job('Restore snapshot', lambda: self.app.restore(data.get('snapshot', ''), data.get('name', ''))), 202)
         if route == '/api/app-settings':return self.reply(self.app.app_settings.save(data),202)
         if route == '/api/external-file-action':return self.reply(self.app.external_drives.file_action(data))
+        if route == '/api/zfs-action':return self.reply(self.app.zfs_pools.action(data))
+        if route == '/api/zfs-support':return self.reply(self.app.zfs_pools.install_support(),202)
+        if route == '/api/zfs-unlock':return self.reply(self.app.zfs_pools.unlock(data))
+        if route == '/api/zfs-file-action':
+            self.app.zfs_pools.mount_dataset(data.get('pool'),data.get('id'))
+            return self.reply(self.app.zfs_pools.file_action(data))
+        if route == '/api/zfs-restore':
+            self.app.zfs_pools.restore();return self.reply({'ok':True})
         if route == '/api/external-action':return self.reply(self.app.external_drives.action(data))
         if route == '/api/filesystem-support':return self.reply(self.app.external_drives.install_support(),202)
         if route == '/api/virtualization': return self.reply(self.app.virtualization.status())
@@ -1204,6 +1232,7 @@ if __name__ == '__main__':
         app = Harbor(base / 'state', base / 'storage', base / 'apps', demo=True)
     else:
         app = Harbor()
+        threading.Thread(target=app.zfs_pools.restore,daemon=True).start()
     host = '127.0.0.1' if args.demo else os.getenv('HARBOR_HOST', '127.0.0.1')
     server = make_server(app, host, args.port, os.getenv('HARBOR_TLS_CERT'), os.getenv('HARBOR_TLS_KEY'))
     print(f'Harbor OS {VERSION} listening at {"https" if server.tls else "http"}://{host}:{server.server_port}', flush=True)

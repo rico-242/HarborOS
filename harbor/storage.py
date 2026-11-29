@@ -68,6 +68,8 @@ class StorageManager(HybridStorage,DriveLifecycle,DiskWipe,DriveHealth):
             if not re.search(r'-part\d+$',path.name):
                 links.setdefault(str(path.resolve()),str(path))
         result=[]
+        zfs=getattr(self.app,'zfs_pools',None)
+        imported=zfs.protected_devices() if zfs else set()
         for disk in tree:
             if disk.get('type')!='disk' or not disk.get('size') or str(disk.get('path','')).startswith(('/dev/loop','/dev/nbd')):
                 continue
@@ -82,6 +84,7 @@ class StorageManager(HybridStorage,DriveLifecycle,DiskWipe,DriveHealth):
             reserved=any(str(Path(member).resolve())==disk['path'] for member in recorded)
             reason='Mounted disk, operating system, or active storage' if mounted or held else 'Read-only disk' if disk.get('ro') else 'No stable disk identifier' if not stable else ''
             if not reason and reserved:reason='Recorded pool member — use Repair pool or Replace drive'
+            if any(str(Path(n['path']).resolve()) in imported for n in nodes):reason='Imported or recorded ZFS pool member — export the pool before reusing this disk'
             result.append({'id':stable or disk['path'],'path':disk['path'],'size':disk['size'],
                 'serial':str(disk.get('serial') or ''),'wwn':str(disk.get('wwn') or ''),'model':str(disk.get('model') or '').strip(),
                 'eligible':not reason,'reason':reason,'existing_data':any(n.get('fstype') for n in nodes)})

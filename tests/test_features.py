@@ -100,7 +100,8 @@ class StorageTests(unittest.TestCase):
         original=Path.read_text
         def read(path,*args,**kwargs):
             return mountinfo if path.as_posix()=='/proc/self/mountinfo' else original(path,*args,**kwargs)
-        with patch.object(Path,'read_text',read):self.assertEqual(self.manager.inventory()[0]['reason'],reason)
+        # Do not let real validation-VM by-id links satisfy the fictional disk.
+        with patch.object(Path,'read_text',read),patch.object(Path,'glob',return_value=[]):self.assertEqual(self.manager.inventory()[0]['reason'],reason)
 
     def test_typed_confirmation_and_identity_revalidation(self):
         plan=self.plan()

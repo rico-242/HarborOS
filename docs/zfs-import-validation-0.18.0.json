@@ -1,0 +1,25 @@
+{
+  "environment": "Isolated Debian 13 KVM guest with disposable virtual disks",
+  "openzfs": "2.3.9",
+  "linux_regression_tests": 187,
+  "regression_result": "passed",
+  "checks": {
+    "pool_discovery_and_guid_identity": true,
+    "readonly_import_and_download": true,
+    "readonly_write_rejection": true,
+    "passphrase_hex_and_raw_keys": true,
+    "explicit_readwrite_conversion": true,
+    "upload_folder_rename_delete": true,
+    "native_dataset_readonly_preserved": true,
+    "export_without_erasure": true,
+    "degraded_and_offline_member_reporting": true,
+    "saved_import_restoration": true,
+    "actual_guest_reboot_restoration": true,
+    "encryption_keys_not_saved": true,
+    "chromium_graphical_import_and_upload": true,
+    "imported_member_wipe_protection": true,
+    "openzfs_support_installer": true
+  },
+  "physical_user_pools_imported": false,
+  "physical_user_disks_formatted": false
+}
